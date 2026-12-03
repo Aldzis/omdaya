@@ -1,5 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const { rateLimit } = require('express-rate-limit');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
@@ -12,8 +13,18 @@ router.get('/login', (req, res) => {
   res.render('admin/login', { title: 'Вхід в адмінку', error: null, layout: false });
 });
 
-router.post('/login', (req, res) => {
-  const { password } = req.body;
+const loginLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: 'Забагато спроб входу. Спробуйте пізніше.',
+});
+
+router.post('/login', loginLimit, (req, res, next) => {
+  const { password } = req.body || {};
+  if (typeof password !== 'string' || password.length > 1024) return res.sendStatus(400);
   const hash = process.env.ADMIN_PASSWORD_HASH;
   const plain = process.env.ADMIN_PASSWORD;
 
@@ -25,10 +36,13 @@ router.post('/login', (req, res) => {
   }
 
   if (ok) {
-    req.session.isAdmin = true;
-    return res.redirect('/admin');
+    return req.session.regenerate(err => {
+      if (err) return next(err);
+      req.session.isAdmin = true;
+      req.session.save(saveError => saveError ? next(saveError) : res.redirect('/admin'));
+    });
   }
-  res.render('admin/login', { title: 'Вхід в адмінку', error: 'Невірний пароль', layout: false });
+  res.status(401).render('admin/login', { title: 'Вхід в адмінку', error: 'Невірний пароль', layout: false });
 });
 
 router.post('/logout', (req, res) => {
